@@ -3,7 +3,6 @@ import datetime
 import pytest
 from hydrogr.gr4j import ModelGr4j
 from hydrogr.input_data import InputDataHandler, ParallelInputDataHandler
-from test.conftest import dataset_l0123001
 
 
 def test_input_daily_data_datetime_index(dataset_l0123001):

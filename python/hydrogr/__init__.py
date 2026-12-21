@@ -10,13 +10,13 @@ from hydrogr.gr4h import ModelGr4h
 from hydrogr.parallel_gr import ParallelGrModels
 
 __all__ = [
-    "InputDataHandler",
-    "ParallelInputDataHandler",
-    "ModelGr1a",
-    "ModelGr2m",
-    "ModelGr4j",
-    "ModelGr5j",
-    "ModelGr6j",
-    "ModelGr4h",
-    "ParallelGrModels",
+    InputDataHandler,
+    ParallelInputDataHandler,
+    ModelGr1a,
+    ModelGr2m,
+    ModelGr4j,
+    ModelGr5j,
+    ModelGr6j,
+    ModelGr4h,
+    ParallelGrModels,
 ]

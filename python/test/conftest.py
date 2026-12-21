@@ -69,18 +69,3 @@ def datasets_L0123001_2(data_folder_path):
         for station in ["L0123001", "L0123002"]
     ]
     return dfs
-
-
-# data_folder_path = Path("/home/56168b/hydrogr_interne/hydrogr/data")
-# datasets_L0123001_2 = [
-#     read_csv(
-#         data_folder_path / f"{station}.csv",
-#         index_col="date",
-#         parse_dates=True,
-#         dayfirst=True,
-#     ).set_axis(
-#         ["precipitation", "temperature", "evapotranspiration", "flow", "flow_mm"],
-#         axis=1,
-#     )
-#     for station in ["L0123001", "L0123002"]
-# ]
