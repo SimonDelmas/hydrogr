@@ -1,4 +1,4 @@
-use numpy::{IntoPyArray, PyArray1, PyReadonlyArray1};
+use numpy::{IntoPyArray, PyArray1, PyArray2, PyReadonlyArray1, PyReadonlyArray2};
 use pyo3::prelude::*;
 use pyo3::types::PyList;
 
@@ -8,6 +8,7 @@ mod gr4h;
 mod gr4j;
 mod gr5j;
 mod gr6j;
+mod parallel_models;
 mod s_curves;
 
 #[pyfunction]
@@ -164,6 +165,50 @@ fn gr4h_py<'py>(
     )
 }
 
+
+#[pyfunction]
+#[pyo3(name = "run_parallel_models")]
+fn run_parallel_models_py<'py>(
+    py: Python<'py>,
+    model: &str,
+    parameters: PyReadonlyArray2<f64>,
+    rainfall: PyReadonlyArray2<f64>,
+    evapotranspiration: PyReadonlyArray2<f64>,
+    states: PyReadonlyArray2<f64>,
+    uh1: PyReadonlyArray2<f64>,
+    uh2: PyReadonlyArray2<f64>,
+) -> (
+    Bound<'py, PyArray2<f64>>,
+    Bound<'py, PyArray2<f64>>,
+    Bound<'py, PyArray2<f64>>,
+    Bound<'py, PyArray2<f64>>,
+) {
+    let parameters = parameters.as_array();
+    let rainfall = rainfall.as_array();
+    let evapotranspiration = evapotranspiration.as_array();
+    let states = states.as_array();
+    let uh1 = uh1.as_array();
+    let uh2 = uh2.as_array();
+
+    let (states, uh1, uh2, flow) = parallel_models::run_parallel_models(
+        model,
+        parameters,
+        rainfall,
+        evapotranspiration,
+        states,
+        uh1,
+        uh2,
+    );
+
+    (
+        states.into_pyarray(py),
+        uh1.into_pyarray(py),
+        uh2.into_pyarray(py),
+        flow.into_pyarray(py),
+    )
+}
+
+
 /// A Python module implemented in Rust.
 #[pymodule]
 fn _hydrogr(m: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -173,5 +218,6 @@ fn _hydrogr(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(gr5j_py, m)?)?;
     m.add_function(wrap_pyfunction!(gr6j_py, m)?)?;
     m.add_function(wrap_pyfunction!(gr4h_py, m)?)?;
+    m.add_function(wrap_pyfunction!(run_parallel_models_py, m)?)?;
     Ok(())
 }
