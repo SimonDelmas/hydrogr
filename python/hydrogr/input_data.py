@@ -1,8 +1,12 @@
 import warnings
 from datetime import datetime
+from typing import List
+
 
 import pandas as pd
 import pandas.api.types as ptypes
+from numpy import ndarray, stack
+
 
 """
 Todo:
@@ -145,6 +149,160 @@ class InputDataHandler(object):
         detected_neg = (self.data[column_name] < 0.0).any()
         if detected_neg:
             warnings.warn(f"Negative values detected in {column_name} series!")
+
+
+class BatchStates(object):
+    """Store simulated flows and final states from a parallel GR simulation.
+
+    Attributes:
+        flow (ndarray): Simulated flow [mm/d], shaped (series, days).
+        production_store (ndarray): Final production-store levels [mm],
+            shaped (series,).
+        routing_store (ndarray): Final routing-store levels [mm],
+            shaped (series,).
+        exponential_store (ndarray or None): Final GR6J exponential-store
+            levels [mm], shaped (series,), or None for GR4J and GR5J.
+        uh1 (ndarray): Final UH1 routing states, one row per series.
+            Has shape (series, 0) for GR5J.
+        uh2 (ndarray): Final UH2 routing states, one row per series.
+        model (str): Model name: "gr4j", "gr5j", or "gr6j".
+        parameters (ndarray): Parameters used for the run, shaped
+            (series, number of parameters).
+
+    Note:
+        Pass this object as ``states`` to ParallelGrModels.run to continue
+        with the same model family, parameters, and series order. Inputs must
+        start immediately after the previous run's last timestep.
+        States describe the end of the run, not each date in flow. Reservoir
+        levels are stored in mm, not as filling fractions.
+    """
+
+    def __init__(
+        self,
+        flow: ndarray,
+        production_store: ndarray,
+        routing_store: ndarray,
+        exponential_store: ndarray | None,
+        uh1: ndarray,
+        uh2: ndarray,
+        model: str,
+        parameters: ndarray,
+    ):
+        self.flow = flow
+        self.production_store = production_store
+        self.routing_store = routing_store
+        self.exponential_store = exponential_store
+        self.uh1 = uh1
+        self.uh2 = uh2
+        self.model = model
+        self.parameters = parameters
+
+
+class ParallelInputDataHandler(object):
+    """Validate daily input datasets and prepare arrays for parallel GR models.
+
+    Args:
+        Model (type): Model class: ModelGr4j, ModelGr5j, or ModelGr6j.
+        datasets (list[pd.DataFrame]): Non-empty list of input dataframes with
+            identical date indexes, one per simulation. Each must contain
+            floating-point precipitation and evapotranspiration in mm/day.
+        states (BatchStates, optional): Initial states for a continuation.
+            Must belong to the selected model family and use the same series
+            order as the datasets. Defaults to None.
+
+    Attributes:
+        model (type): Selected model class.
+        inputs (list[InputDataHandler]): Validated per-series input handlers.
+        dates (pd.DatetimeIndex): Shared date index.
+        precipitation (ndarray): Rainfall in mm/day, shaped (series, days).
+        evapotranspiration (ndarray): Evapotranspiration in mm/day, with the
+            same shape as precipitation.
+        states (BatchStates or None): Optional continuation states.
+
+    Raises:
+        TypeError: If a dataset is not a dataframe or has an unsupported index.
+        ValueError: If the model family, required columns, input dtypes,
+            frequency, date alignment, or continuation model type is invalid.
+
+    Note:
+        Missing or negative weather values produce warnings. This handler
+        prepares inputs but does not run simulations or reindex datasets.
+        Dataset order must match the parameter order in ParallelGrModels.
+
+    Example:
+        >>> import pandas as pd
+        >>> from hydrogr.gr4j import ModelGr4j
+        >>> dates = pd.date_range("2008-12-29", periods=6, freq="D")
+        >>> data = pd.DataFrame(
+        ...     {"precipitation": [0., 5., 12., 0., 1., 8.],
+        ...      "evapotranspiration": [2.] * 6},
+        ...     index=dates,
+        ... )
+        >>> datasets = ParallelInputDataHandler(ModelGr4j, [data, data.copy()])
+        >>> datasets.precipitation.shape
+        (2, 6)
+        >>> before = datasets.get_sub_period(dates[0], dates[2])
+        >>> after = datasets.get_sub_period(dates[3], dates[-1])
+        >>> before.precipitation.shape, after.precipitation.shape
+        ((2, 3), (2, 3))
+    """
+
+    def __init__(
+        self,
+        Model,
+        datasets: List[pd.DataFrame],
+        states: BatchStates = None,
+    ):
+        self.model = Model
+
+        model_name = Model.name
+        if model_name not in ("gr4j", "gr5j", "gr6j"):
+            raise ValueError(
+                "All models in a group must have the same GR type among gr4j, gr5j, or gr6j"
+            )
+
+        self.inputs = [InputDataHandler(Model, dataset) for dataset in datasets]
+        self.dates = self.inputs[0].data.index
+        if any(not inputs.data.index.equals(self.dates) for inputs in self.inputs[1:]):
+            raise ValueError("All input datasets must have the same dates")
+
+        self.precipitation = stack(
+            [
+                inputs.data["precipitation"].to_numpy(dtype=float)
+                for inputs in self.inputs
+            ]
+        )
+        self.evapotranspiration = stack(
+            [
+                inputs.data["evapotranspiration"].to_numpy(dtype=float)
+                for inputs in self.inputs
+            ]
+        )
+        if states is not None and states.model != model_name:
+            raise ValueError("Continuation requires the same model type")
+        self.states = states
+
+    def get_sub_period(
+        self, start_date: datetime, end_date: datetime
+    ) -> "ParallelInputDataHandler":
+        """Select an inclusive date range for every series.
+
+        Args:
+            start_date (datetime): First date to include.
+            end_date (datetime): Last date to include.
+
+        Returns:
+            ParallelInputDataHandler: New handler with the selected inputs and
+            the same model class and continuation states as this handler.
+        """
+
+        inputs = [
+            input_data.get_sub_period(start_date, end_date)
+            for input_data in self.inputs
+        ]
+        return ParallelInputDataHandler(
+            self.model, [input_data.data for input_data in inputs], states=self.states
+        )
 
 
 class InputRequirements(object):

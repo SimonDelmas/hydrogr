@@ -1,9 +1,15 @@
 import abc
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 from pandas import DataFrame
+from numpy import ndarray
 
-from hydrogr.input_data import InputDataHandler, InputRequirements
+from hydrogr.input_data import (
+    BatchStates,
+    InputDataHandler,
+    InputRequirements,
+    ParallelInputDataHandler,
+)
 
 
 class ModelGrInterface(object, metaclass=abc.ABCMeta):
@@ -97,4 +103,82 @@ class ModelGrInterface(object, metaclass=abc.ABCMeta):
 
     @abc.abstractmethod
     def _run_model(self, inputs: DataFrame):
+        raise NotImplementedError("Not implemented in abstract class!")
+
+
+class ParallelModelGrInterface(object, metaclass=abc.ABCMeta):
+    """Define the common input and continuation API for parallel GR models.
+
+    Subclasses implement _run_model to calculate flows and final states.
+    The public run method accepts either a list of per-series dataframes or a
+    ParallelInputDataHandler and resolves the initial states for the run.
+    """
+
+    def __init__(self, Model: ModelGrInterface, parameters: List[Dict[str, float]]):
+        """Create one model instance per parameter set.
+
+        Args:
+            Model (type): GR model class to instantiate for every series.
+            parameters (list[dict[str, float]]): Non-empty list of parameter sets.
+        """
+        self.models = [Model(params) for params in parameters]
+        self.Model = Model
+
+    def run(
+        self,
+        datasets: List[DataFrame] | ParallelInputDataHandler,
+        states: BatchStates | None = None,
+    ) -> BatchStates:
+        """Simulate each series and return its flows and final states.
+
+        Args:
+            datasets (list[DataFrame] | ParallelInputDataHandler): Daily inputs,
+                one dataset per model, in parameter order. A list is validated
+                and converted to a ParallelInputDataHandler.
+            states (BatchStates, optional): Initial states for each model.
+                When supplied, these take precedence over the handler's states.
+                Otherwise, the handler's states are used, if present. If
+                neither provides states, the models' initial states are used.
+
+        Returns:
+            BatchStates: Flows in mm/day, shaped (series, days), plus final
+            reservoir and unit hydrograph states and the parameters used.
+
+        Raises:
+            ValueError: If continuation states belong to another model family.
+                Input validation can also raise TypeError or ValueError.
+        """
+        if not isinstance(datasets, ParallelInputDataHandler):
+            datasets = ParallelInputDataHandler(
+                self.Model, datasets, states
+            )  # To ensure input data is coherent with the models.
+        if states is None:
+            states = datasets.states
+        if states is not None and states.model != self.Model.name:
+            raise ValueError("Continuation requires the same model type")
+        return self._run_model(
+            datasets.precipitation,
+            datasets.evapotranspiration,
+            states,
+        )
+
+    @abc.abstractmethod
+    def _run_model(
+        self,
+        precipitation: ndarray,
+        evapotranspiration: ndarray,
+        states: BatchStates = None,
+    ):
+        """Implement the numerical simulation for aligned per-series inputs.
+
+        Args:
+            precipitation (ndarray): Rainfall in mm/day, shaped (series, days).
+            evapotranspiration (ndarray): Evapotranspiration in mm/day, with
+                the same shape as precipitation.
+            states (BatchStates, optional): Resolved initial states, or None
+                to use the models' initial states.
+
+        Returns:
+            BatchStates: Simulated flows and final states for every series.
+        """
         raise NotImplementedError("Not implemented in abstract class!")
